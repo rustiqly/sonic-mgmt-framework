@@ -21,6 +21,10 @@ variables:
       value: $(System.PullRequest.TargetBranch)
     ${{ else }}:
       value: $(Build.SourceBranchName)
+  # Go comes from the sonic-slave container for the target branch and is never
+  # downloaded, so a go.mod that needs a newer Go fails instead
+  - name: GOTOOLCHAIN
+    value: local
 
 resources:
   repositories:
@@ -37,11 +41,10 @@ stages:
     displayName: "build"
     timeoutInMinutes: 60
 
-    pool:
-      vmImage: ubuntu-latest
+    pool: sonic-ubuntu-1c
 
     container:
-      image: sonicdev-microsoft.azurecr.io:443/sonic-slave-bookworm:latest
+      image: sonicdev-microsoft.azurecr.io:443/sonic-slave-trixie:$(BUILD_BRANCH)
 
     steps:
     - checkout: self
@@ -63,8 +66,14 @@ stages:
         runVersion: 'latestFromBranch'
         runBranch: 'refs/heads/$(BUILD_BRANCH)'
         patterns: |
-          target/debs/bookworm/libyang*.deb
-          target/python-wheels/bookworm/sonic_yang_models*.whl
+          target/debs/trixie/libpcre3_*.deb
+          target/debs/trixie/libpcre16-3_*.deb
+          target/debs/trixie/libpcre32-3_*.deb
+          target/debs/trixie/libpcrecpp0v5_*.deb
+          target/debs/trixie/libyang3_*.deb
+          target/debs/trixie/libyang-dev_3*.deb
+          target/debs/trixie/python3-libyang_*.deb
+          target/python-wheels/trixie/sonic_yang_models*.whl
       displayName: "Download sonic buildimage"
 
     - script: |
@@ -76,8 +85,16 @@ stages:
         sudo sed -ri 's/redis-server.sock/redis.sock/' /etc/redis/redis.conf
         sudo service redis-server start
 
+        # LIBPCRE3 (not in Trixie repos, required by libyang3)
+        sudo dpkg -i ../target/debs/trixie/libpcre3_*.deb \
+                     ../target/debs/trixie/libpcre16-3_*.deb \
+                     ../target/debs/trixie/libpcre32-3_*.deb \
+                     ../target/debs/trixie/libpcrecpp0v5_*.deb
+
         # LIBYANG
-        sudo dpkg -i ../target/debs/bookworm/libyang*1.0.73*.deb
+        sudo dpkg -i ../target/debs/trixie/libyang3_*.deb \
+                     ../target/debs/trixie/libyang-dev_3*.deb \
+                     ../target/debs/trixie/python3-libyang_*.deb
 
         # Install from "requirement" files in sonic-mgmt-framework/tools/test directory.
         pushd sonic-mgmt-framework/tools/test
@@ -94,7 +111,7 @@ stages:
       displayName: "Install dependency"
 
     - script: |
-        sudo pip3 install ../target/python-wheels/bookworm/sonic_yang_models-1.0-py3-none-any.whl
+        sudo pip3 install ../target/python-wheels/trixie/sonic_yang_models*.whl
       displayName: "Install sonic yangs"
 
     - script: |
@@ -124,5 +141,6 @@ stages:
     - script: |
         # KLISH sanity
         pushd sonic-mgmt-framework
+        tools/test/rest-tls.sh
         tools/test/cli.sh -c 'exit'
       displayName: "KLISH Sanity Test"
